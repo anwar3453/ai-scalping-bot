@@ -54,9 +54,10 @@ jobs:
           cd "$FLUTTER_DIR"
           flutter pub get
 
-      - name: Run Flutter Tests
+      - name: Analyze & Test Flutter App
         run: |
           cd "$FLUTTER_DIR"
+          flutter analyze --no-fatal-infos --no-fatal-warnings
           if [ -d "test" ]; then
             flutter test
           fi
@@ -96,6 +97,13 @@ jobs:
           include ":app"
           EOF
 
+          cat <<'EOF' > android/gradle.properties
+          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
+          android.useAndroidX=true
+          android.enableJetifier=false
+          android.suppressUnsupportedCompileSdk=35
+          EOF
+
           sed -i 's/compileSdk = 34/compileSdk = 35/g; s/targetSdk = 34/targetSdk = 35/g' android/app/build.gradle
           mkdir -p android/gradle/wrapper
           printf 'distributionBase=GRADLE_USER_HOME\ndistributionPath=wrapper/dists\nzipStoreBase=GRADLE_USER_HOME\nzipStorePath=wrapper/dists\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-8.10.2-all.zip\n' > android/gradle/wrapper/gradle-wrapper.properties
@@ -111,7 +119,7 @@ jobs:
       - name: Build Release APK
         run: |
           cd "$FLUTTER_DIR"
-          flutter build apk --release
+          flutter build apk --release --verbose
           cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/AI_SCALPING_BOT.apk
 
       - name: Upload AI_SCALPING_BOT.apk Artifact
