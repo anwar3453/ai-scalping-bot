@@ -26,12 +26,19 @@ import {
   createDefaultSymbolSettings,
 } from './server/symbolCatalog.ts';
 import { tradingEngine } from './server/tradingEngine.ts';
+import { createFlutterGithubZip, createFullProjectZip } from './server/zipBundle.ts';
 
 interface AuthedRequest extends Request {
   authUser?: StoredUserRecord;
 }
 
-const PORT = Number(process.env.PORT || 3000);
+const portArgIdx = process.argv.indexOf('--port');
+const cliPort = portArgIdx !== -1 ? Number(process.argv[portArgIdx + 1]) : NaN;
+const PORT = Number.isFinite(cliPort)
+  ? cliPort
+  : process.env.PORT && process.env.PORT !== process.env.NGINX_PORT
+    ? Number(process.env.PORT)
+    : 3000;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function isValidTimeframe(val: unknown): val is Timeframe {
@@ -90,6 +97,22 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'AI SCALPING BOT API', timestamp: Date.now() });
+  });
+
+  app.get('/api/download/flutter-github.zip', (_req, res) => {
+    const buf = createFlutterGithubZip();
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="ai-scalping-bot-flutter-github.zip"');
+    res.setHeader('Content-Length', String(buf.length));
+    res.send(buf);
+  });
+
+  app.get('/api/download/ai-scalping-bot.zip', (_req, res) => {
+    const buf = createFullProjectZip();
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="ai-scalping-bot-full.zip"');
+    res.setHeader('Content-Length', String(buf.length));
+    res.send(buf);
   });
 
   // ---------------------------------------------------------------------------
@@ -1121,11 +1144,13 @@ async function startServer() {
         return;
       }
       const tfParam = url.searchParams.get('timeframe');
-      const symParam = url.searchParams.get('symbol')?.trim().toUpperCase();
-      const activeSym =
-        symParam && user.availableSymbols.some((s) => s.available && s.symbol === symParam)
-          ? symParam
-          : user.activeSymbol;
+      const symParam = url.searchParams.get('symbol')?.trim();
+      const matchedWsSym = symParam
+        ? user.availableSymbols.find(
+            (s) => s.available && s.symbol.toUpperCase() === symParam.toUpperCase()
+          )
+        : undefined;
+      const activeSym = matchedWsSym ? matchedWsSym.symbol : user.activeSymbol;
 
       const state: ClientSocketState = {
         ws,
@@ -1156,10 +1181,13 @@ async function startServer() {
             state.timeframe = msg.timeframe;
           }
           if (typeof msg.symbol === 'string') {
-            const symUp = msg.symbol.trim().toUpperCase();
-            if (freshUser.availableSymbols.some((s) => s.available && s.symbol === symUp)) {
-              state.symbol = symUp;
-              freshUser.activeSymbol = symUp;
+            const symRaw = msg.symbol.trim();
+            const foundSym = freshUser.availableSymbols.find(
+              (s) => s.available && s.symbol.toUpperCase() === symRaw.toUpperCase()
+            );
+            if (foundSym) {
+              state.symbol = foundSym.symbol;
+              freshUser.activeSymbol = foundSym.symbol;
               db.save();
             }
           }
