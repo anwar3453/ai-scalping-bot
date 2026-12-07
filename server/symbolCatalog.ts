@@ -459,8 +459,8 @@ export function createDefaultSymbolSettings(sym: BrokerSymbol, monitored = false
             ? 0.35
             : Math.max(sym.point * 12, Number((sym.basePrice * 0.00012).toFixed(sym.digits)));
 
-  const defaultBe = isCryptoBtc ? 5000 : isIndex ? 450 : 150;
-  const defaultTrail = isCryptoBtc ? 4000 : isIndex ? 350 : 120;
+  const defaultBe = isCryptoBtc ? 2400 : isCrypto ? 300 : isIndex ? 320 : isForex ? 45 : 100;
+  const defaultTrail = isCryptoBtc ? 2000 : isCrypto ? 250 : isIndex ? 260 : isForex ? 38 : 85;
 
   return {
     symbol: sym.symbol,
@@ -469,10 +469,10 @@ export function createDefaultSymbolSettings(sym: BrokerSymbol, monitored = false
     allowSimultaneousHedging: true,
     lotSize: 0.01,
     useDynamicAtr: true,
-    atrSlMultiplier: 1.5,
-    atrTpMultiplier: 2.4,
-    fixedSlPoints: isCryptoBtc ? 8000 : 250,
-    fixedTpPoints: isCryptoBtc ? 12000 : 400,
+    atrSlMultiplier: 2.2,
+    atrTpMultiplier: 1.8,
+    fixedSlPoints: isCryptoBtc ? 6500 : isCrypto ? 850 : isIndex ? 900 : isForex ? 120 : 280,
+    fixedTpPoints: isCryptoBtc ? 5200 : isCrypto ? 700 : isIndex ? 750 : isForex ? 100 : 220,
     useBreakEven: true,
     breakEvenTriggerPoints: defaultBe,
     useTrailingStop: true,

@@ -501,27 +501,39 @@ export class TradingEngine {
 
       const symCfg = user.symbolSettings[sym.symbol] ?? createDefaultSymbolSettings(sym, false);
       const favorDist = trade.type === 'BUY' ? marketPrice - trade.entryPrice : trade.entryPrice - marketPrice;
+      const m1Candles = this.feeds.get(sym.symbol)?.candlesByTf.M1;
+      const currentAtr = m1Candles?.[m1Candles.length - 1]?.atr ?? sym.point * 25;
 
-      if (symCfg.useBreakEven && !trade.breakEvenApplied && favorDist >= symCfg.breakEvenTriggerPoints * sym.point) {
-        trade.stopLoss =
+      const effectiveBeTrigger = symCfg.useDynamicAtr
+        ? Math.max(sym.point * 15, Math.min(symCfg.breakEvenTriggerPoints * sym.point, currentAtr * 0.75))
+        : symCfg.breakEvenTriggerPoints * sym.point;
+      const effectiveTrailDist = symCfg.useDynamicAtr
+        ? Math.max(sym.point * 15, Math.min(symCfg.trailingStopPoints * sym.point, currentAtr * 0.65))
+        : symCfg.trailingStopPoints * sym.point;
+      const beLockOffset = Math.max(sym.point * 12, currentAtr * 0.16);
+
+      if (symCfg.useBreakEven && !trade.breakEvenApplied && favorDist >= effectiveBeTrigger) {
+        const targetSl =
           trade.type === 'BUY'
-            ? roundDigits(trade.entryPrice + sym.point * 15, sym.digits)
-            : roundDigits(trade.entryPrice - sym.point * 15, sym.digits);
+            ? roundDigits(trade.entryPrice + beLockOffset, sym.digits)
+            : roundDigits(trade.entryPrice - beLockOffset, sym.digits);
+        if ((trade.type === 'BUY' && targetSl > trade.stopLoss) || (trade.type === 'SELL' && targetSl < trade.stopLoss)) {
+          trade.stopLoss = targetSl;
+        }
         trade.breakEvenApplied = true;
         modified = true;
       }
 
-      if (symCfg.useTrailingStop && favorDist >= symCfg.trailingStopPoints * sym.point) {
-        const trailDist = symCfg.trailingStopPoints * sym.point;
+      if (symCfg.useTrailingStop && favorDist >= effectiveTrailDist * 1.15) {
         if (trade.type === 'BUY') {
-          const candidateSl = roundDigits(marketPrice - trailDist, sym.digits);
+          const candidateSl = roundDigits(marketPrice - effectiveTrailDist, sym.digits);
           if (candidateSl > trade.stopLoss) {
             trade.stopLoss = candidateSl;
             trade.trailingStopActive = true;
             modified = true;
           }
         } else {
-          const candidateSl = roundDigits(marketPrice + trailDist, sym.digits);
+          const candidateSl = roundDigits(marketPrice + effectiveTrailDist, sym.digits);
           if (candidateSl < trade.stopLoss) {
             trade.stopLoss = candidateSl;
             trade.trailingStopActive = true;
@@ -541,7 +553,11 @@ export class TradingEngine {
         trade.status = 'CLOSED';
         trade.exitPrice = marketPrice;
         trade.closeTime = Date.now();
-        trade.reason = hitTP ? `${trade.reason} · TP Hit` : `${trade.reason} · SL Hit`;
+        trade.reason = hitTP
+          ? `${trade.reason} · TP Hit`
+          : trade.profitLoss >= 0
+            ? `${trade.reason} · Profit Lock`
+            : `${trade.reason} · SL Hit`;
         user.demoBalance = round2(user.demoBalance + trade.profitLoss);
         modified = true;
       }
@@ -600,24 +616,38 @@ export class TradingEngine {
         }
 
         const symOpen = totalOpen.filter((t) => t.symbol === sym.symbol);
+        if (symOpen.length >= 2) continue;
+
+        const m5AlignedBuy = analysis.m5Trend !== 'BEARISH';
+        const m5AlignedSell = analysis.m5Trend !== 'BULLISH';
         const shouldBuy =
           analysis.m1Signal === 'STRONG BUY' ||
-          analysis.m1Signal === 'BUY' ||
-          (analysis.ema9 > analysis.ema21 && analysis.rsi14 >= 45 && analysis.rsi14 <= 68);
+          (analysis.m1Signal === 'BUY' && m5AlignedBuy) ||
+          (analysis.ema9 > analysis.ema21 &&
+            analysis.ema21 >= analysis.ema50 &&
+            m5AlignedBuy &&
+            analysis.rsi14 >= 48 &&
+            analysis.rsi14 <= 66);
         const shouldSell =
           analysis.m1Signal === 'STRONG SELL' ||
-          analysis.m1Signal === 'SELL' ||
-          (analysis.ema9 < analysis.ema21 && analysis.rsi14 <= 55 && analysis.rsi14 >= 32);
+          (analysis.m1Signal === 'SELL' && m5AlignedSell) ||
+          (analysis.ema9 < analysis.ema21 &&
+            analysis.ema21 <= analysis.ema50 &&
+            m5AlignedSell &&
+            analysis.rsi14 <= 52 &&
+            analysis.rsi14 >= 34);
 
         const hedgeBuy =
           cfg.allowSimultaneousHedging &&
           symOpen.some((t) => t.type === 'SELL') &&
-          analysis.rsi14 < 38 &&
+          !symOpen.some((t) => t.type === 'BUY') &&
+          analysis.rsi14 < 32 &&
           analysis.candlestickPattern.includes('Bullish');
         const hedgeSell =
           cfg.allowSimultaneousHedging &&
           symOpen.some((t) => t.type === 'BUY') &&
-          analysis.rsi14 > 62 &&
+          !symOpen.some((t) => t.type === 'SELL') &&
+          analysis.rsi14 > 68 &&
           analysis.candlestickPattern.includes('Bearish');
 
         const candidates: Array<{ side: TradeSide; reason: string }> = [];
@@ -625,15 +655,15 @@ export class TradingEngine {
           candidates.push({
             side: 'BUY',
             reason: hedgeBuy
-              ? `AI Hedge BUY · RSI ${analysis.rsi14} + ${analysis.candlestickPattern}`
+              ? `AI Hedge Reversal BUY · RSI ${analysis.rsi14} + ${analysis.candlestickPattern}`
               : `AI Scalp BUY · ${analysis.candlestickPattern} (M5 ${analysis.m5Trend})`,
           });
         }
-        if (shouldSell || hedgeSell) {
+        if (!shouldBuy && (shouldSell || hedgeSell)) {
           candidates.push({
             side: 'SELL',
             reason: hedgeSell
-              ? `AI Hedge SELL · RSI ${analysis.rsi14} + ${analysis.candlestickPattern}`
+              ? `AI Hedge Reversal SELL · RSI ${analysis.rsi14} + ${analysis.candlestickPattern}`
               : `AI Scalp SELL · ${analysis.candlestickPattern} (M5 ${analysis.m5Trend})`,
           });
         }
@@ -642,11 +672,12 @@ export class TradingEngine {
           const refreshedAll = user.trades.filter((t) => t.status === 'OPEN' && t.accountMode === 'DEMO');
           if (refreshedAll.length >= maxPos) break;
           const refreshedSym = refreshedAll.filter((t) => t.symbol === sym.symbol);
+          if (refreshedSym.length >= 2) break;
           if (!cfg.allowSimultaneousHedging && refreshedSym.some((t) => t.type !== cand.side)) {
             continue;
           }
           const entryPrice = cand.side === 'BUY' ? analysis.ask : analysis.bid;
-          if (!this.isDuplicateEntry(user.id, sym, cand.side, entryPrice, refreshedSym)) {
+          if (!this.isDuplicateEntry(user.id, sym, cand.side, entryPrice, refreshedSym, analysis.atr14)) {
             this.openSimulatedTrade(user, sym.symbol, cand.side, cfg.lotSize, cand.reason, analysis.atr14);
             modified = true;
           }
@@ -662,13 +693,14 @@ export class TradingEngine {
     sym: BrokerSymbol,
     side: TradeSide,
     price: number,
-    openSymTrades: TradeRecord[]
+    openSymTrades: TradeRecord[],
+    atr14 = 0
   ): boolean {
     const key = `${userId}:${sym.symbol}:${side}`;
     const last = this.lastEntryByUserSymbolSide.get(key);
     const now = Date.now();
-    if (last && now - last.time < 3500) return true;
-    const minDistance = Math.max(sym.point * 10, sym.basePrice * 0.00008);
+    if (last && now - last.time < 12000) return true;
+    const minDistance = Math.max(sym.point * 18, sym.basePrice * 0.00018, atr14 * 0.65);
     for (const t of openSymTrades) {
       if (t.type === side && Math.abs(t.entryPrice - price) < minDistance) {
         return true;
@@ -692,8 +724,9 @@ export class TradingEngine {
     const lotSize = round2(Math.min(sym.maxLot, Math.max(sym.minLot, requestedLot)));
     const atr = atrValue ?? this.getMarketAnalysis(user, sym.symbol).atr14;
 
-    const minSl = Math.max(sym.point * 20, sym.basePrice * 0.0003);
-    const minTp = Math.max(sym.point * 30, sym.basePrice * 0.00045);
+    const minSafeDist = Math.max(sym.point * 25, spreadPoints * sym.point * 1.8, sym.basePrice * 0.0003);
+    const minSl = minSafeDist;
+    const minTp = minSafeDist;
 
     const slDistance = cfg.useDynamicAtr
       ? Math.max(minSl, atr * cfg.atrSlMultiplier)

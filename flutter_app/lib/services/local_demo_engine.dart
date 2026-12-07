@@ -42,8 +42,11 @@ class LocalExnessDemoEngine {
   String _eaToken = 'ea_local_demo_exness_token';
 
   final Map<String, double> _prices = {};
+  final Map<String, double> _phases = {};
   final Map<String, List<CandleData>> _candles = {};
   final Map<String, SymbolSettings> _symbolSettings = {};
+  final Map<String, int> _lastEntryMs = {};
+  final Map<String, double> _lastEntryPrice = {};
   final List<TradeRecord> _trades = [];
   int _ticketSeq = 880001;
 
@@ -469,36 +472,83 @@ class LocalExnessDemoEngine {
     for (final def in _catalog) {
       final sym = def.meta.symbol;
       _prices[sym] = def.basePrice;
+      _phases[sym] = sym.codeUnits.fold<int>(0, (a, b) => a + b) * 0.17;
       final isMonitored = sym == 'XAUUSD' || sym == 'EURUSD' || sym == 'BTCUSD';
+      final isBtc = sym == 'BTCUSD';
+      final isCrypto = def.meta.category == 'CRYPTO';
+      final isIndex = def.meta.category == 'INDICES';
+      final isForex = def.meta.category == 'FOREX';
+
+      final defaultSlPts = isBtc
+          ? 6500
+          : isCrypto
+              ? 850
+              : isIndex
+                  ? 900
+                  : isForex
+                      ? 120
+                      : 280;
+      final defaultTpPts = isBtc
+          ? 5200
+          : isCrypto
+              ? 700
+              : isIndex
+                  ? 750
+                  : isForex
+                      ? 100
+                      : 220;
+      final defaultBePts = isBtc
+          ? 2400
+          : isCrypto
+              ? 300
+              : isIndex
+                  ? 320
+                  : isForex
+                      ? 45
+                      : 100;
+      final defaultTrailPts = isBtc
+          ? 2000
+          : isCrypto
+              ? 250
+              : isIndex
+                  ? 260
+                  : isForex
+                      ? 38
+                      : 85;
+
       _symbolSettings[sym] = SymbolSettings(
         symbol: sym,
         monitored: isMonitored,
         autoTrading: isMonitored,
         allowSimultaneousHedging: true,
-        lotSize: sym == 'BTCUSD' ? 0.02 : 0.05,
+        lotSize: isBtc ? 0.02 : 0.05,
         useDynamicAtr: true,
-        atrSlMultiplier: 1.5,
-        atrTpMultiplier: 2.4,
-        fixedSlPoints: 250,
-        fixedTpPoints: 400,
+        atrSlMultiplier: 2.2,
+        atrTpMultiplier: 1.8,
+        fixedSlPoints: defaultSlPts,
+        fixedTpPoints: defaultTpPts,
         useBreakEven: true,
-        breakEvenTriggerPoints: 150,
+        breakEvenTriggerPoints: defaultBePts,
         useTrailingStop: true,
-        trailingStopPoints: 120,
-        maxSpreadPoints: math.max(def.spreadPoints * 2, 35),
+        trailingStopPoints: defaultTrailPts,
+        maxSpreadPoints: math.max(def.spreadPoints * 2, isForex ? 25 : 40),
         minAtrVolatility: def.tickVolatility * 0.25,
         timeframe: 'M1',
       );
 
       final list = <CandleData>[];
       var price = def.basePrice * 0.996;
+      final basePhase = _phases[sym]!;
       for (var i = 75; i >= 0; i--) {
         final t = now - i * 60000;
-        final delta = (_rng.nextDouble() - 0.48) * def.tickVolatility * 2.1;
+        final wave = math.sin(basePhase + (75 - i) * 0.22) * 0.65 +
+            math.cos(basePhase * 0.5 + (75 - i) * 0.09) * 0.35;
+        final delta =
+            (wave * 0.65 + (_rng.nextDouble() - 0.5) * 0.95) * def.tickVolatility * 1.9;
         final open = price;
         final close = math.max(def.meta.point * 10, open + delta);
-        final wickUp = _rng.nextDouble() * def.tickVolatility * 0.9;
-        final wickDn = _rng.nextDouble() * def.tickVolatility * 0.9;
+        final wickUp = _rng.nextDouble() * def.tickVolatility * 0.75;
+        final wickDn = _rng.nextDouble() * def.tickVolatility * 0.75;
         final high = math.max(open, close) + wickUp;
         final low = math.max(def.meta.point * 5, math.min(open, close) - wickDn);
         price = close;
@@ -617,7 +667,13 @@ class LocalExnessDemoEngine {
     for (final def in _catalog) {
       final sym = def.meta.symbol;
       final prev = _prices[sym] ?? def.basePrice;
-      final drift = (_rng.nextDouble() - 0.495) * def.tickVolatility;
+      final phase = (_phases[sym] ?? 0.0) + 0.14;
+      _phases[sym] = phase;
+      // Smooth multi-wave trend persistence + controlled micro noise
+      final trendBias =
+          math.sin(phase * 0.28) * 0.52 + math.cos(phase * 0.11) * 0.34;
+      final noise = (_rng.nextDouble() - 0.5) * 0.92;
+      final drift = (trendBias * 0.65 + noise * 0.72) * def.tickVolatility;
       final next = _round(math.max(def.meta.point * 10, prev + drift), def.meta.digits);
       _prices[sym] = next;
 
@@ -646,7 +702,7 @@ class LocalExnessDemoEngine {
       _candles[sym] = _enrichCandles(list, def);
     }
 
-    // Update open trades + Break-Even + Trailing Stop + TP/SL
+    // Update open trades + ATR-Adaptive Break-Even + Trailing Stop + TP/SL
     for (var i = 0; i < _trades.length; i++) {
       final t = _trades[i];
       if (t.status != 'OPEN') continue;
@@ -657,28 +713,39 @@ class LocalExnessDemoEngine {
       final diff = t.type == 'BUY' ? marketPrice - t.entryPrice : t.entryPrice - marketPrice;
       final pnl = _computePnl(def.meta, t.type, t.entryPrice, marketPrice, t.lotSize);
       final cfg = _symbolSettings[t.symbol]!;
+      final atr = _candles[t.symbol]?.last.atr ?? def.tickVolatility;
+
+      final effectiveBeTrigger = cfg.useDynamicAtr
+          ? math.max(def.meta.point * 15, math.min(cfg.breakEvenTriggerPoints * def.meta.point, atr * 0.75))
+          : cfg.breakEvenTriggerPoints * def.meta.point;
+      final effectiveTrail = cfg.useDynamicAtr
+          ? math.max(def.meta.point * 15, math.min(cfg.trailingStopPoints * def.meta.point, atr * 0.65))
+          : cfg.trailingStopPoints * def.meta.point;
+      final beLockOffset = math.max(def.meta.point * 12, atr * 0.16);
 
       var sl = t.stopLoss;
       var be = t.breakEvenApplied;
       var ts = t.trailingStopActive;
 
-      if (cfg.useBreakEven && !be && diff >= cfg.breakEvenTriggerPoints * def.meta.point) {
-        sl = t.type == 'BUY'
-            ? _round(t.entryPrice + def.meta.point * 15, def.meta.digits)
-            : _round(t.entryPrice - def.meta.point * 15, def.meta.digits);
+      if (cfg.useBreakEven && !be && diff >= effectiveBeTrigger) {
+        final targetSl = t.type == 'BUY'
+            ? _round(t.entryPrice + beLockOffset, def.meta.digits)
+            : _round(t.entryPrice - beLockOffset, def.meta.digits);
+        if ((t.type == 'BUY' && targetSl > sl) || (t.type == 'SELL' && targetSl < sl)) {
+          sl = targetSl;
+        }
         be = true;
       }
 
-      if (cfg.useTrailingStop && diff >= cfg.trailingStopPoints * def.meta.point) {
-        final trail = cfg.trailingStopPoints * def.meta.point;
+      if (cfg.useTrailingStop && diff >= effectiveTrail * 1.15) {
         if (t.type == 'BUY') {
-          final cand = _round(marketPrice - trail, def.meta.digits);
+          final cand = _round(marketPrice - effectiveTrail, def.meta.digits);
           if (cand > sl) {
             sl = cand;
             ts = true;
           }
         } else {
-          final cand = _round(marketPrice + trail, def.meta.digits);
+          final cand = _round(marketPrice + effectiveTrail, def.meta.digits);
           if (cand < sl) {
             sl = cand;
             ts = true;
@@ -712,7 +779,9 @@ class LocalExnessDemoEngine {
           profitLoss: pnl,
           openTime: t.openTime,
           closeTime: now,
-          reason: hitTp ? '${t.reason} · TP Hit' : '${t.reason} · SL Hit',
+          reason: hitTp
+              ? '${t.reason} · TP Hit'
+              : (pnl >= 0 ? '${t.reason} · Profit Lock' : '${t.reason} · SL Hit'),
           timeframe: t.timeframe,
         );
       } else {
@@ -742,7 +811,7 @@ class LocalExnessDemoEngine {
       }
     }
 
-    // AI Multi-Symbol Rapid Hedging Scalper (Dafee Bana - Dafee Cufa)
+    // AI Multi-Symbol High-Confluence Scalper (Dafee Bana - Dafee Cufa)
     if (_autoTrading && !_emergencyStop) {
       final openCount = _trades.where((t) => t.status == 'OPEN').length;
       if (openCount < _maxPositions) {
@@ -751,23 +820,72 @@ class LocalExnessDemoEngine {
           final currentOpen = _trades.where((t) => t.status == 'OPEN').length;
           if (currentOpen >= _maxPositions) break;
 
+          final def = _defOf(cfg.symbol);
           final analysis = _analyze(cfg.symbol);
+          if (analysis.spreadPoints > cfg.maxSpreadPoints ||
+              analysis.atr14 < cfg.minAtrVolatility) {
+            continue;
+          }
+
           final symOpen =
               _trades.where((t) => t.status == 'OPEN' && t.symbol == cfg.symbol).toList();
-          if (symOpen.length >= 4) continue;
+          if (symOpen.length >= 2) continue;
 
-          if (analysis.m1Signal.contains('BUY')) {
-            _openTradeInternal(cfg.symbol, 'BUY', cfg.lotSize, 'AI Scalp BUY (${analysis.candlestickPattern})');
-          } else if (analysis.m1Signal.contains('SELL')) {
-            _openTradeInternal(cfg.symbol, 'SELL', cfg.lotSize, 'AI Scalp SELL (${analysis.candlestickPattern})');
+          final lastCandle = _candles[cfg.symbol]!.last;
+          final isBullCandle = lastCandle.close > lastCandle.open;
+          final isBearCandle = lastCandle.close < lastCandle.open;
+          final trendAlignedBuy = analysis.ema9 > analysis.ema21 &&
+              analysis.ema21 >= analysis.ema50 &&
+              analysis.rsi14 >= 48 &&
+              analysis.rsi14 <= 66 &&
+              isBullCandle;
+          final trendAlignedSell = analysis.ema9 < analysis.ema21 &&
+              analysis.ema21 <= analysis.ema50 &&
+              analysis.rsi14 <= 52 &&
+              analysis.rsi14 >= 34 &&
+              isBearCandle;
+
+          String? sideToOpen;
+          String reason = '';
+          if (analysis.m1Signal == 'STRONG BUY' || trendAlignedBuy) {
+            sideToOpen = 'BUY';
+            reason = 'AI Scalp BUY (${analysis.candlestickPattern})';
+          } else if (analysis.m1Signal == 'STRONG SELL' || trendAlignedSell) {
+            sideToOpen = 'SELL';
+            reason = 'AI Scalp SELL (${analysis.candlestickPattern})';
           } else if (cfg.allowSimultaneousHedging &&
               symOpen.any((t) => t.type == 'SELL') &&
-              analysis.rsi14 < 40) {
-            _openTradeInternal(cfg.symbol, 'BUY', cfg.lotSize, 'AI Hedge BUY');
+              !symOpen.any((t) => t.type == 'BUY') &&
+              analysis.rsi14 < 32 &&
+              isBullCandle) {
+            sideToOpen = 'BUY';
+            reason = 'AI Hedge Reversal BUY';
           } else if (cfg.allowSimultaneousHedging &&
               symOpen.any((t) => t.type == 'BUY') &&
-              analysis.rsi14 > 60) {
-            _openTradeInternal(cfg.symbol, 'SELL', cfg.lotSize, 'AI Hedge SELL');
+              !symOpen.any((t) => t.type == 'SELL') &&
+              analysis.rsi14 > 68 &&
+              isBearCandle) {
+            sideToOpen = 'SELL';
+            reason = 'AI Hedge Reversal SELL';
+          }
+
+          if (sideToOpen != null) {
+            final key = '${cfg.symbol}:$sideToOpen';
+            final lastTime = _lastEntryMs[key] ?? 0;
+            final entryRef = sideToOpen == 'BUY' ? analysis.ask : analysis.bid;
+            final lastPx = _lastEntryPrice[key];
+            final minSpacing = math.max(def.meta.point * 15, analysis.atr14 * 0.65);
+            final sameSideOpen = symOpen.any((t) => t.type == sideToOpen);
+            final tooSoon = now - lastTime < 12000;
+            final tooClose = sameSideOpen &&
+                lastPx != null &&
+                (entryRef - lastPx).abs() < minSpacing;
+
+            if (!tooSoon && !tooClose) {
+              _openTradeInternal(cfg.symbol, sideToOpen, cfg.lotSize, reason);
+              _lastEntryMs[key] = now;
+              _lastEntryPrice[key] = entryRef;
+            }
           }
         }
       }
@@ -811,10 +929,10 @@ class LocalExnessDemoEngine {
             : 'CONSOLIDATING';
 
     String m1Signal = 'NEUTRAL';
-    if (ema9 > ema21 && last.close >= last.open && rsi < 66) {
-      m1Signal = rsi < 45 ? 'STRONG BUY' : 'BUY';
-    } else if (ema9 < ema21 && last.close < last.open && rsi > 34) {
-      m1Signal = rsi > 55 ? 'STRONG SELL' : 'SELL';
+    if (ema9 > ema21 && ema21 >= ema50 && last.close > last.open && rsi >= 48 && rsi <= 66) {
+      m1Signal = rsi >= 52 ? 'STRONG BUY' : 'BUY';
+    } else if (ema9 < ema21 && ema21 <= ema50 && last.close < last.open && rsi <= 52 && rsi >= 34) {
+      m1Signal = rsi <= 48 ? 'STRONG SELL' : 'SELL';
     }
 
     return MarketAnalysis(
@@ -846,8 +964,11 @@ class LocalExnessDemoEngine {
     final ask = _round(bid + def.spreadPoints * def.meta.point, def.meta.digits);
     final entry = side == 'BUY' ? ask : bid;
     final atr = _candles[sym]!.last.atr ?? def.tickVolatility;
-    final slDist = cfg.useDynamicAtr ? atr * cfg.atrSlMultiplier : cfg.fixedSlPoints * def.meta.point;
-    final tpDist = cfg.useDynamicAtr ? atr * cfg.atrTpMultiplier : cfg.fixedTpPoints * def.meta.point;
+    final minSafeDist = math.max(def.meta.point * 25, def.spreadPoints * def.meta.point * 1.8);
+    final rawSl = cfg.useDynamicAtr ? atr * cfg.atrSlMultiplier : cfg.fixedSlPoints * def.meta.point;
+    final rawTp = cfg.useDynamicAtr ? atr * cfg.atrTpMultiplier : cfg.fixedTpPoints * def.meta.point;
+    final slDist = math.max(minSafeDist, rawSl);
+    final tpDist = math.max(minSafeDist, rawTp);
     final sl = side == 'BUY' ? _round(entry - slDist, def.meta.digits) : _round(entry + slDist, def.meta.digits);
     final tp = side == 'BUY' ? _round(entry + tpDist, def.meta.digits) : _round(entry - tpDist, def.meta.digits);
 
@@ -973,34 +1094,34 @@ class LocalExnessDemoEngine {
           ? patch['useDynamicAtr'] as bool
           : cur.useDynamicAtr,
       atrSlMultiplier: patch['atrSlMultiplier'] is num
-          ? (patch['atrSlMultiplier'] as num).toDouble()
+          ? ((patch['atrSlMultiplier'] as num).toDouble().clamp(0.5, 6.0) * 10).round() / 10
           : cur.atrSlMultiplier,
       atrTpMultiplier: patch['atrTpMultiplier'] is num
-          ? (patch['atrTpMultiplier'] as num).toDouble()
+          ? ((patch['atrTpMultiplier'] as num).toDouble().clamp(0.8, 10.0) * 10).round() / 10
           : cur.atrTpMultiplier,
       fixedSlPoints: patch['fixedSlPoints'] is num
-          ? (patch['fixedSlPoints'] as num).toInt()
+          ? (patch['fixedSlPoints'] as num).toInt().clamp(20, 50000)
           : cur.fixedSlPoints,
       fixedTpPoints: patch['fixedTpPoints'] is num
-          ? (patch['fixedTpPoints'] as num).toInt()
+          ? (patch['fixedTpPoints'] as num).toInt().clamp(30, 100000)
           : cur.fixedTpPoints,
       useBreakEven: patch['useBreakEven'] is bool
           ? patch['useBreakEven'] as bool
           : cur.useBreakEven,
       breakEvenTriggerPoints: patch['breakEvenTriggerPoints'] is num
-          ? (patch['breakEvenTriggerPoints'] as num).toInt()
+          ? (patch['breakEvenTriggerPoints'] as num).toInt().clamp(15, 20000)
           : cur.breakEvenTriggerPoints,
       useTrailingStop: patch['useTrailingStop'] is bool
           ? patch['useTrailingStop'] as bool
           : cur.useTrailingStop,
       trailingStopPoints: patch['trailingStopPoints'] is num
-          ? (patch['trailingStopPoints'] as num).toInt()
+          ? (patch['trailingStopPoints'] as num).toInt().clamp(15, 20000)
           : cur.trailingStopPoints,
       maxSpreadPoints: patch['maxSpreadPoints'] is num
-          ? (patch['maxSpreadPoints'] as num).toInt()
+          ? (patch['maxSpreadPoints'] as num).toInt().clamp(3, 10000)
           : cur.maxSpreadPoints,
       minAtrVolatility: patch['minAtrVolatility'] is num
-          ? (patch['minAtrVolatility'] as num).toDouble()
+          ? (patch['minAtrVolatility'] as num).toDouble().clamp(0.00005, 5000.0)
           : cur.minAtrVolatility,
       timeframe: patch['timeframe'] is String ? patch['timeframe'] as String : cur.timeframe,
     );
@@ -1295,14 +1416,14 @@ class LocalExnessDemoEngine {
         lotSize: _globalLot,
         maxPositions: _maxPositions,
         useDynamicAtr: true,
-        atrSlMultiplier: 1.5,
-        atrTpMultiplier: 2.4,
-        fixedSlPoints: 250,
-        fixedTpPoints: 400,
+        atrSlMultiplier: 2.2,
+        atrTpMultiplier: 1.8,
+        fixedSlPoints: 280,
+        fixedTpPoints: 220,
         useBreakEven: true,
-        breakEvenTriggerPoints: 150,
+        breakEvenTriggerPoints: 100,
         useTrailingStop: true,
-        trailingStopPoints: 120,
+        trailingStopPoints: 85,
         maxDrawdownPercent: 10.0,
         dailyLossLimit: 500.0,
         maxSpreadPoints: 35,
