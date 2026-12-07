@@ -1,0 +1,6 @@
+{
+  "name": "AI SCALPING BOT",
+  "description": "Dafee Bana – Dafee Cufa. XAUUSD AI Hedging Scalping trading terminal, MT5 Expert Advisor bridge, and Android Flutter mobile application.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
