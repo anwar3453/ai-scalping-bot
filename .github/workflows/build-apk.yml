@@ -62,64 +62,60 @@ jobs:
             flutter test
           fi
 
-      - name: Ensure Android Build Config & Gradle Wrapper
+      - name: Sync SDK-Native Android Gradle Template
         run: |
           cd "$FLUTTER_DIR"
-          if [ ! -d "android/app" ]; then
-            flutter create --org com.dafeebana --project-name ai_scalping_bot . --platforms=android
+          rm -rf /tmp/flutter_bootstrap /tmp/custom_android_assets
+          mkdir -p /tmp/custom_android_assets
+          if [ -f android/app/src/main/AndroidManifest.xml ]; then
+            cp android/app/src/main/AndroidManifest.xml /tmp/custom_android_assets/AndroidManifest.xml
+          fi
+          if [ -f android/app/src/main/res/drawable/ic_launcher.xml ]; then
+            cp android/app/src/main/res/drawable/ic_launcher.xml /tmp/custom_android_assets/ic_launcher.xml
+          fi
+          if [ -f android/app/src/main/res/values/styles.xml ]; then
+            cp android/app/src/main/res/values/styles.xml /tmp/custom_android_assets/styles.xml
           fi
 
-          cat <<'EOF' > android/settings.gradle
-          pluginManagement {
-              def flutterSdkPath = {
-                  def properties = new Properties()
-                  file("local.properties").withInputStream { properties.load(it) }
-                  def flutterSdkPath = properties.getProperty("flutter.sdk")
-                  assert flutterSdkPath != null, "flutter.sdk not set in local.properties"
-                  return flutterSdkPath
-              }()
+          flutter create --org com.dafeebana --project-name ai_scalping_bot --platforms=android /tmp/flutter_bootstrap
+          rm -rf android
+          cp -r /tmp/flutter_bootstrap/android ./android
 
-              includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
-
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          plugins {
-              id "dev.flutter.flutter-plugin-loader" version "1.0.0"
-              id "com.android.application" version "8.7.3" apply false
-              id "org.jetbrains.kotlin.android" version "2.1.0" apply false
-          }
-
-          include ":app"
-          EOF
-
-          cat <<'EOF' > android/gradle.properties
-          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
-          android.useAndroidX=true
-          android.enableJetifier=false
-          android.suppressUnsupportedCompileSdk=35
-          EOF
-
-          sed -i 's/compileSdk = 34/compileSdk = 35/g; s/targetSdk = 34/targetSdk = 35/g' android/app/build.gradle
-          mkdir -p android/gradle/wrapper
-          printf 'distributionBase=GRADLE_USER_HOME\ndistributionPath=wrapper/dists\nzipStoreBase=GRADLE_USER_HOME\nzipStorePath=wrapper/dists\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-8.10.2-all.zip\n' > android/gradle/wrapper/gradle-wrapper.properties
-
-          if [ ! -f android/gradlew ]; then
-            flutter create --org com.dafeebana --project-name ai_scalping_bot /tmp/flutter_bootstrap --platforms=android
-            cp /tmp/flutter_bootstrap/android/gradlew android/gradlew
-            cp /tmp/flutter_bootstrap/android/gradlew.bat android/gradlew.bat
-            cp -rn /tmp/flutter_bootstrap/android/gradle/wrapper/* android/gradle/wrapper/
-            chmod +x android/gradlew
+          if [ -f /tmp/custom_android_assets/AndroidManifest.xml ]; then
+            cp /tmp/custom_android_assets/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           fi
+          if [ -f /tmp/custom_android_assets/ic_launcher.xml ]; then
+            mkdir -p android/app/src/main/res/drawable
+            cp /tmp/custom_android_assets/ic_launcher.xml android/app/src/main/res/drawable/ic_launcher.xml
+          fi
+          if [ -f /tmp/custom_android_assets/styles.xml ]; then
+            mkdir -p android/app/src/main/res/values
+            cp /tmp/custom_android_assets/styles.xml android/app/src/main/res/values/styles.xml
+          fi
+
+          python3 - <<'PY'
+          import os, re
+          for candidate in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
+              if os.path.exists(candidate):
+                  text = open(candidate, 'r', encoding='utf-8').read()
+                  text = re.sub(r'minSdk\s*=\s*[^\s\n]+', 'minSdk = 24', text)
+                  text = re.sub(r'minSdkVersion\s+[^\s\n]+', 'minSdkVersion 24', text)
+                  open(candidate, 'w', encoding='utf-8').write(text)
+                  print('Patched', candidate)
+          PY
+
+          chmod +x android/gradlew
+          flutter pub get
 
       - name: Build Release APK
         run: |
           cd "$FLUTTER_DIR"
-          flutter build apk --release --verbose
+          set -o pipefail
+          if ! flutter build apk --release 2>&1 | tee /tmp/apk_build.log; then
+            echo "=== ROOT CAUSE SUMMARY ==="
+            grep -n -C 8 -E "FAILURE:|What went wrong:|Caused by:|ERROR:" /tmp/apk_build.log | tail -n 80 || true
+            exit 1
+          fi
           cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/AI_SCALPING_BOT.apk
 
       - name: Upload AI_SCALPING_BOT.apk Artifact
