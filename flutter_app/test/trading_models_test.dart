@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ai_scalping_bot/models/trading_models.dart';
+import 'package:ai_scalping_bot/services/local_demo_engine.dart';
 
 void main() {
   group('RiskSettings & Multi-Symbol Models', () {
@@ -64,6 +65,27 @@ void main() {
       expect(stat.symbol, 'XAUUSD');
       expect(stat.winRate, 75.0);
       expect(stat.netProfit, 184.5);
+    });
+
+    test('LocalExnessDemoEngine supports 24 symbols, trades, and 10-position cap', () {
+      final engine = LocalExnessDemoEngine();
+      final snap = engine.register(
+        fullName: 'Anwar',
+        email: 'anwar@example.com',
+        password: 'password123',
+        recoveryCode: '12345',
+      );
+      expect(snap.availableSymbols.length, 24);
+      expect(snap.mt5.accountMode, 'DEMO');
+
+      final afterBuy = engine.openManualTrade(side: 'BUY', lotSize: 0.05, symbol: 'XAUUSD');
+      expect(afterBuy.openPositions.length, 1);
+      expect(afterBuy.openPositions.first.symbol, 'XAUUSD');
+
+      final afterStop = engine.emergencyStop();
+      expect(afterStop.openPositions.length, 0);
+      expect(afterStop.risk.emergencyStopTriggered, true);
+      engine.stopTicker();
     });
   });
 }

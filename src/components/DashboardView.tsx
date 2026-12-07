@@ -117,6 +117,52 @@ export function DashboardView({
         </div>
       )}
 
+      {/* Instant Bot Start / Stop HUD Card */}
+      <div className="rounded-2xl bg-[#101014] border border-[#24242D] p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div
+            className={`w-14 h-14 rounded-full flex items-center justify-center border-2 transition-all ${
+              risk.autoTrading
+                ? 'border-[#22C55E] bg-[#22C55E]/15 shadow-[0_0_24px_rgba(34,197,94,0.35)] animate-pulse'
+                : 'border-[#71717A]/50 bg-[#16161C]'
+            }`}
+          >
+            <Power className={`w-6 h-6 ${risk.autoTrading ? 'text-[#22C55E]' : 'text-[#A1A1AA]'}`} />
+          </div>
+          <div>
+            <p
+              className={`text-lg font-bold tracking-wide ${
+                risk.autoTrading ? 'text-[#22C55E]' : 'text-[#F5F2EB]'
+              }`}
+            >
+              {risk.autoTrading ? 'BOT RUNNING' : 'BOT STOPPED'}
+            </p>
+            <p className="text-xs font-mono text-[#A1A1AA]">
+              MT5 #{mt5.login} · {mt5.brokerName} · {activeSymbol} ({activeLot.toFixed(2)} lot)
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 w-full sm:w-auto">
+          <button
+            type="button"
+            disabled={busyAction === 'risk' || risk.autoTrading}
+            onClick={() => onToggleAutoTrading(true)}
+            className="flex-1 sm:flex-initial min-h-[44px] px-5 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-45 text-[#09090B] font-bold text-sm transition"
+          >
+            Start bot
+          </button>
+          <button
+            type="button"
+            disabled={busyAction === 'risk' || !risk.autoTrading}
+            onClick={() => onToggleAutoTrading(false)}
+            className="flex-1 sm:flex-initial min-h-[44px] px-5 py-2.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] disabled:opacity-45 text-white font-bold text-sm transition"
+          >
+            Stop bot
+          </button>
+        </div>
+      </div>
+
       {/* 12 Required Dashboard Metrics */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {[

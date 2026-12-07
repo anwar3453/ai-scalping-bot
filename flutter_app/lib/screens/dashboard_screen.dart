@@ -52,6 +52,98 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: s.risk.autoTrading
+                            ? AppColors.buyGreen.withOpacity(0.18)
+                            : AppColors.surfaceAlt,
+                        border: Border.all(
+                          color: s.risk.autoTrading ? AppColors.buyGreen : AppColors.border,
+                          width: 2,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.power_settings_new_rounded,
+                        color: s.risk.autoTrading ? AppColors.buyGreen : AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            s.risk.autoTrading ? 'BOT RUNNING' : 'BOT STOPPED',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: s.risk.autoTrading
+                                  ? AppColors.buyGreen
+                                  : AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'MT5 #${s.mt5.login} · ${s.mt5.brokerName}',
+                            style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _busy || s.risk.autoTrading
+                            ? null
+                            : () => _exec(
+                                  () => widget.api.updateRisk({'autoTrading': true}),
+                                  'AI Bot Started (${s.activeSymbol})',
+                                ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.buyGreen,
+                          foregroundColor: AppColors.background,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: const Text('Start bot', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _busy || !s.risk.autoTrading
+                            ? null
+                            : () => _exec(
+                                  () => widget.api.updateRisk({'autoTrading': false}),
+                                  'AI Bot Stopped',
+                                ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.sellRed,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: const Text('Stop bot', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(

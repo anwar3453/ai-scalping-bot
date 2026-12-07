@@ -22,7 +22,9 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   _AuthMode _mode = _AuthMode.login;
   bool _loading = false;
+  late bool _useLocalDemo;
   String? _error;
+  bool _isHtmlRedirectError = false;
   String? _success;
 
   final _fullNameCtrl = TextEditingController();
@@ -34,6 +36,7 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   void initState() {
     super.initState();
+    _useLocalDemo = widget.api.useLocalDemo;
     _serverUrlCtrl = TextEditingController(text: widget.api.baseUrl);
   }
 
@@ -51,23 +54,29 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _isHtmlRedirectError = false;
       _success = null;
     });
 
     try {
-      await widget.api.setBaseUrl(_serverUrlCtrl.text);
+      await widget.api.setLocalDemoMode(_useLocalDemo);
+      if (!_useLocalDemo) {
+        await widget.api.setBaseUrl(_serverUrlCtrl.text);
+      }
+
       if (_mode == _AuthMode.login) {
-        final snap = await widget.api.login(
-          email: _emailCtrl.text,
-          password: _passwordCtrl.text,
-        );
+        final email = _emailCtrl.text.trim().isEmpty && _useLocalDemo
+            ? 'demo@exness.local'
+            : _emailCtrl.text;
+        final pass = _passwordCtrl.text.isEmpty && _useLocalDemo ? 'demo1234' : _passwordCtrl.text;
+        final snap = await widget.api.login(email: email, password: pass);
         widget.onAuthenticated(snap);
       } else if (_mode == _AuthMode.register) {
         final snap = await widget.api.register(
-          fullName: _fullNameCtrl.text,
-          email: _emailCtrl.text,
-          password: _passwordCtrl.text,
-          recoveryCode: _recoveryCtrl.text,
+          fullName: _fullNameCtrl.text.trim().isEmpty ? 'Trader' : _fullNameCtrl.text,
+          email: _emailCtrl.text.trim().isEmpty ? 'demo@exness.local' : _emailCtrl.text,
+          password: _passwordCtrl.text.isEmpty ? 'demo1234' : _passwordCtrl.text,
+          recoveryCode: _recoveryCtrl.text.isEmpty ? '1234' : _recoveryCtrl.text,
         );
         widget.onAuthenticated(snap);
       } else {
@@ -81,11 +90,50 @@ class _AuthScreenState extends State<AuthScreen> {
           _mode = _AuthMode.login;
         });
       }
+    } on ApiException catch (err) {
+      setState(() {
+        _error = err.message;
+        _isHtmlRedirectError = err.isHtmlRedirect;
+      });
     } catch (err) {
       setState(() => _error = err.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Widget _buildModeTab(_AuthMode mode, String label) {
+    final active = _mode == mode;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() {
+          _mode = mode;
+          _error = null;
+          _isHtmlRedirectError = false;
+          _success = null;
+        }),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: active ? AppColors.gold : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: active ? AppColors.background : AppColors.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -94,53 +142,93 @@ class _AuthScreenState extends State<AuthScreen> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(18),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(18),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Row(
                         children: [
-                          Icon(Icons.bolt_rounded, color: AppColors.gold, size: 32),
+                          Icon(Icons.bolt_rounded, color: AppColors.gold, size: 30),
                           SizedBox(width: 10),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'AI SCALPING BOT',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.textPrimary,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'AI SCALPING BOT',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.textPrimary,
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                'Dafee Bana – Dafee Cufa · Multi-Symbol MT5',
-                                style: TextStyle(fontSize: 12, color: AppColors.gold),
-                              ),
-                            ],
+                                Text(
+                                  'Dafee Bana – Dafee Cufa · Multi-Symbol MT5',
+                                  style: TextStyle(fontSize: 11.5, color: AppColors.gold),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 18),
-                      SegmentedButton<_AuthMode>(
-                        segments: const [
-                          ButtonSegment(value: _AuthMode.login, label: Text('Login')),
-                          ButtonSegment(value: _AuthMode.register, label: Text('Register')),
-                          ButtonSegment(value: _AuthMode.forgot, label: Text('Reset')),
-                        ],
-                        selected: {_mode},
-                        onSelectionChanged: (val) => setState(() {
-                          _mode = val.first;
-                          _error = null;
-                          _success = null;
-                        }),
-                      ),
                       const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceAlt,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            _buildModeTab(_AuthMode.login, 'Login'),
+                            _buildModeTab(_AuthMode.register, 'Register'),
+                            _buildModeTab(_AuthMode.forgot, 'Reset'),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceAlt,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: _useLocalDemo
+                                ? AppColors.gold.withOpacity(0.45)
+                                : AppColors.border,
+                          ),
+                        ),
+                        child: SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            _useLocalDemo
+                                ? 'EXNESS DEMO (On-Device Engine)'
+                                : 'Cloud / MT5 VPS Server',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(
+                            _useLocalDemo
+                                ? 'Runs 24 symbols + AI Hedging directly on phone'
+                                : 'Connect to deployed backend & Windows MT5 EA',
+                            style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                          ),
+                          value: _useLocalDemo,
+                          activeColor: AppColors.gold,
+                          onChanged: (v) => setState(() {
+                            _useLocalDemo = v;
+                            _error = null;
+                            _isHtmlRedirectError = false;
+                          }),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
                       if (_mode == _AuthMode.register) ...[
                         TextField(
                           controller: _fullNameCtrl,
@@ -158,7 +246,9 @@ class _AuthScreenState extends State<AuthScreen> {
                         controller: _passwordCtrl,
                         obscureText: true,
                         decoration: InputDecoration(
-                          labelText: _mode == _AuthMode.forgot ? 'New Password (min 8)' : 'Password',
+                          labelText: _mode == _AuthMode.forgot
+                              ? 'New Password (min 8)'
+                              : 'Password',
                         ),
                       ),
                       if (_mode != _AuthMode.login) ...[
@@ -170,13 +260,15 @@ class _AuthScreenState extends State<AuthScreen> {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _serverUrlCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Backend API Server URL',
+                      if (!_useLocalDemo) ...[
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _serverUrlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Public Backend API Server URL',
+                          ),
                         ),
-                      ),
+                      ],
                       if (_error != null) ...[
                         const SizedBox(height: 12),
                         Container(
@@ -186,9 +278,28 @@ class _AuthScreenState extends State<AuthScreen> {
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(color: AppColors.sellRed.withOpacity(0.5)),
                           ),
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(color: AppColors.sellRed, fontSize: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _error!,
+                                style: const TextStyle(color: AppColors.sellRed, fontSize: 12),
+                              ),
+                              if (_isHtmlRedirectError && !_useLocalDemo) ...[
+                                const SizedBox(height: 8),
+                                OutlinedButton(
+                                  onPressed: () {
+                                    setState(() {
+                                      _useLocalDemo = true;
+                                      _error = null;
+                                      _isHtmlRedirectError = false;
+                                    });
+                                    _submit();
+                                  },
+                                  child: const Text('Switch to On-Device EXNESS DEMO'),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       ],
@@ -226,7 +337,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               )
                             : Text(
                                 _mode == _AuthMode.login
-                                    ? 'Sign In'
+                                    ? (_useLocalDemo ? 'Enter EXNESS DEMO' : 'Sign In')
                                     : _mode == _AuthMode.register
                                         ? 'Create Account'
                                         : 'Reset Password',

@@ -602,20 +602,22 @@ export class TradingEngine {
         const symOpen = totalOpen.filter((t) => t.symbol === sym.symbol);
         const shouldBuy =
           analysis.m1Signal === 'STRONG BUY' ||
-          (analysis.m1Signal === 'BUY' && analysis.m5Trend === 'BULLISH');
+          analysis.m1Signal === 'BUY' ||
+          (analysis.ema9 > analysis.ema21 && analysis.rsi14 >= 45 && analysis.rsi14 <= 68);
         const shouldSell =
           analysis.m1Signal === 'STRONG SELL' ||
-          (analysis.m1Signal === 'SELL' && analysis.m5Trend === 'BEARISH');
+          analysis.m1Signal === 'SELL' ||
+          (analysis.ema9 < analysis.ema21 && analysis.rsi14 <= 55 && analysis.rsi14 >= 32);
 
         const hedgeBuy =
           cfg.allowSimultaneousHedging &&
           symOpen.some((t) => t.type === 'SELL') &&
-          analysis.rsi14 < 34 &&
+          analysis.rsi14 < 38 &&
           analysis.candlestickPattern.includes('Bullish');
         const hedgeSell =
           cfg.allowSimultaneousHedging &&
           symOpen.some((t) => t.type === 'BUY') &&
-          analysis.rsi14 > 66 &&
+          analysis.rsi14 > 62 &&
           analysis.candlestickPattern.includes('Bearish');
 
         const candidates: Array<{ side: TradeSide; reason: string }> = [];
@@ -665,8 +667,8 @@ export class TradingEngine {
     const key = `${userId}:${sym.symbol}:${side}`;
     const last = this.lastEntryByUserSymbolSide.get(key);
     const now = Date.now();
-    if (last && now - last.time < 18000) return true;
-    const minDistance = Math.max(sym.point * 25, sym.basePrice * 0.00025);
+    if (last && now - last.time < 3500) return true;
+    const minDistance = Math.max(sym.point * 10, sym.basePrice * 0.00008);
     for (const t of openSymTrades) {
       if (t.type === side && Math.abs(t.entryPrice - price) < minDistance) {
         return true;

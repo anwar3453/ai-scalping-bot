@@ -54,6 +54,14 @@ class _HomeShellState extends State<HomeShell> {
     _reconnectTimer?.cancel();
     _sub?.cancel();
     _channel?.sink.close();
+    if (widget.api.useLocalDemo) {
+      _sub = widget.api.localSnapshots.listen((snap) {
+        if (mounted) {
+          setState(() => _snapshot = snap);
+        }
+      });
+      return;
+    }
     try {
       _channel = widget.api.connectWebSocket(_snapshot.timeframe, _snapshot.activeSymbol);
       _sub = _channel!.stream.listen(
