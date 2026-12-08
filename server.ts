@@ -1102,12 +1102,21 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Vite / Static Frontend Serving + HTTP/WS Server
   // ---------------------------------------------------------------------------
+  const server = http.createServer(app);
+  const hmrEnabled = process.env.DISABLE_HMR !== 'true';
+  let viteClose: (() => Promise<void>) | null = null;
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrEnabled ? { server, path: '/__vite_hmr' } : false,
+        watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      },
       appType: 'spa',
     });
+    viteClose = () => vite.close();
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
@@ -1117,8 +1126,25 @@ async function startServer() {
     });
   }
 
-  const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+  wss.on('error', (err) => {
+    console.error('WebSocketServer error:', err);
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const pathname = new URL(req.url ?? '', `http://localhost:${PORT}`).pathname;
+      if (pathname === '/ws') {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          wss.emit('connection', ws, req);
+        });
+      } else if (!hmrEnabled) {
+        socket.destroy();
+      }
+    } catch {
+      socket.destroy();
+    }
+  });
 
   interface ClientSocketState {
     ws: WebSocket;
@@ -1159,6 +1185,10 @@ async function startServer() {
         symbol: activeSym,
       };
       clients.add(state);
+
+      ws.on('error', () => {
+        clients.delete(state);
+      });
 
       ws.send(
         JSON.stringify({
@@ -1212,7 +1242,7 @@ async function startServer() {
     }
   });
 
-  setInterval(() => {
+  const tickInterval = setInterval(() => {
     tradingEngine.stepMarketTick();
     for (const client of clients) {
       if (client.ws.readyState === WebSocket.OPEN) {
@@ -1228,6 +1258,36 @@ async function startServer() {
       }
     }
   }, 1000);
+
+  let listenRetries = 0;
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE' && listenRetries < 2) {
+      listenRetries += 1;
+      console.warn(`Port ${PORT} in use, retrying (${listenRetries}/2)...`);
+      setTimeout(() => {
+        server.listen(PORT, '0.0.0.0');
+      }, 1000);
+      return;
+    }
+    console.error('HTTP server error:', err);
+    clearInterval(tickInterval);
+    process.exit(1);
+  });
+
+  const shutdown = async () => {
+    clearInterval(tickInterval);
+    for (const client of clients) {
+      client.ws.close();
+    }
+    wss.close();
+    if (viteClose) {
+      await viteClose().catch(() => {});
+    }
+    server.close(() => process.exit(0));
+  };
+
+  process.once('SIGINT', () => void shutdown());
+  process.once('SIGTERM', () => void shutdown());
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`AI SCALPING BOT server running on http://0.0.0.0:${PORT}`);
